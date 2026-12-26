@@ -1,0 +1,37 @@
+name: Release checks
+
+# Before a release is tagged: the whole suite, the kill tests five times under load, and the mutation check (scripts/release-checks.sh).
+# About 30 to 60 minutes of macOS time, so it runs on release branches and by hand only.
+on:
+  push:
+    branches: ['release/**']
+  workflow_dispatch:
+    inputs:
+      what:
+        description: "all; mutations [ids]; or quick <ids> (the suite, then those mutations)"
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release-checks:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tool versions
+        run: swift --version && /usr/bin/git --version && sysctl -n hw.ncpu
+      - name: Release checks
+        env:
+          WHAT: ${{ github.event.inputs.what || 'all' }}
+        run: scripts/release-checks.sh $WHAT
+      - name: Build the library for iOS
+        run: xcodebuild build -quiet -scheme GitMirror -destination 'generic/platform=iOS' -skipPackagePluginValidation
+      - name: Results
+        if: always()
+        run: cat release-checks.txt

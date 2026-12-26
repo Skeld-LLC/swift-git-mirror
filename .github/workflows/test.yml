@@ -1,0 +1,43 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      only_iphone:
+        description: Only the tests on an iPhone simulator
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    # The package uses Compression, CryptoKit, renamex_np and F_FULLFSYNC: Apple platforms only. The tests judge the result with /usr/bin/git.
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tool versions
+        run: swift --version && /usr/bin/git --version
+      - name: swift test
+        if: ${{ !inputs.only_iphone }}
+        run: swift test
+      - name: Build the library for iOS
+        if: ${{ !inputs.only_iphone }}
+        run: xcodebuild build -quiet -scheme GitMirror -destination 'generic/platform=iOS' -skipPackagePluginValidation
+      - name: The portable tests on an iPhone simulator
+        # Only when started by hand: starting a simulator takes minutes.
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r, v in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS" in r for d in v if "iPhone" in d["name"]))')
+          xcodebuild test -quiet -scheme swift-git-mirror-Package -destination "id=$id" -skipPackagePluginValidation -resultBundlePath "$RUNNER_TEMP/ios.xcresult"
+          # -quiet says nothing about how many tests ran, so count them: a run without tests would pass too.
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ios.xcresult" | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["passedTests"], "passed,", r["failedTests"], "failed"); sys.exit(r["passedTests"] < 4 or r["failedTests"] > 0)'
